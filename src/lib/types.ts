@@ -3,13 +3,32 @@ export interface ChatMessage {
   content: string;
 }
 
-// Token usage of one request, as reported by the LLM provider
+// "full" = Phase 1 baseline (send everything), "layered" = summary + recent messages
+export type ContextMode = "full" | "layered";
+
+// Layer 3 – Session Summary. Kept by the client and sent back with each request.
+export interface SummaryState {
+  text: string; // running summary of older messages
+  summarizedUpTo: number; // messages[0 .. summarizedUpTo) are already inside `text`
+}
+
+export const EMPTY_SUMMARY: SummaryState = { text: "", summarizedUpTo: 0 };
+
+// Token usage of one turn, as reported by the LLM provider
 export interface TokenUsage {
-  promptTokens: number; // everything we sent: system prompt + history + new message
+  promptTokens: number; // what we sent to answer: context layers + new message
   completionTokens: number; // the reply
+  summaryTokens: number; // extra call to update the summary (0 if it didn't run)
+}
+
+export interface ChatRequest {
+  messages: ChatMessage[];
+  mode: ContextMode;
+  summary: SummaryState;
 }
 
 export interface ChatResponse {
   reply: string;
   usage: TokenUsage;
+  summary: SummaryState;
 }

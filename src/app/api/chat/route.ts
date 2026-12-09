@@ -1,14 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getLLM, MODEL } from "@/lib/llm";
 import { buildContext } from "@/lib/context";
-import { ChatMessage, ChatResponse } from "@/lib/types";
+import { updateSummary } from "@/lib/summary";
+import { ChatRequest, ChatResponse, EMPTY_SUMMARY } from "@/lib/types";
 
 export async function POST(request: NextRequest) {
-  // The client sends the full history; the server stays stateless (for now).
-  const { messages } = (await request.json()) as { messages: ChatMessage[] };
+  // The server is stateless: the client sends the history and the current summary,
+  // and gets back the reply plus the updated summary.
+  const { messages, mode = "layered", summary = EMPTY_SUMMARY } =
+    (await request.json()) as Partial<ChatRequest>;
 
   if (!Array.isArray(messages) || messages.length === 0) {
     return NextResponse.json({ error: "messages must be a non-empty array" }, { status: 400 });
+  }
+  if (mode !== "full" && mode !== "layered") {
+    return NextResponse.json({ error: 'mode must be "full" or "layered"' }, { status: 400 });
   }
   if (!process.env.OPENROUTER_API_KEY || !MODEL) {
     return NextResponse.json(
@@ -18,9 +24,16 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    // Layered mode: first fold older messages into the summary if needed
+    let newSummary = summary;
+    let summaryTokens = 0;
+    if (mode === "layered") {
+      ({ summary: newSummary, tokens: summaryTokens } = await updateSummary(summary, messages));
+    }
+
     const completion = await getLLM().chat.completions.create({
       model: MODEL,
-      messages: buildContext(messages),
+      messages: buildContext(messages, mode, newSummary),
     });
 
     // Use the provider's own token counts instead of estimating them ourselves
@@ -29,7 +42,9 @@ export async function POST(request: NextRequest) {
       usage: {
         promptTokens: completion.usage?.prompt_tokens ?? 0,
         completionTokens: completion.usage?.completion_tokens ?? 0,
+        summaryTokens,
       },
+      summary: newSummary,
     };
     return NextResponse.json(body);
   } catch (error) {
