@@ -1,103 +1,124 @@
-import Image from "next/image";
+"use client";
+
+import { FormEvent, useState } from "react";
+import { ChatMessage, ChatResponse, TokenUsage } from "@/lib/types";
 
 export default function Home() {
-  return (
-    <div className="font-sans grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20">
-      <main className="flex flex-col gap-[32px] row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="font-mono list-inside list-decimal text-sm/6 text-center sm:text-left">
-          <li className="mb-2 tracking-[-.01em]">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] font-mono font-semibold px-1 py-0.5 rounded">
-              src/app/page.tsx
-            </code>
-            .
-          </li>
-          <li className="tracking-[-.01em]">
-            Save and see your changes instantly.
-          </li>
-        </ol>
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  // One entry per request, so we can see how prompt size changes turn by turn
+  const [turns, setTurns] = useState<TokenUsage[]>([]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
 
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:w-auto"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 w-full sm:w-auto md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
+  async function send(e: FormEvent) {
+    e.preventDefault();
+    const text = input.trim();
+    if (!text || loading) return;
+
+    const history: ChatMessage[] = [...messages, { role: "user", content: text }];
+    setMessages(history);
+    setInput("");
+    setLoading(true);
+    setError("");
+
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: history }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+
+      const { reply, usage } = data as ChatResponse;
+      setMessages([...history, { role: "assistant", content: reply }]);
+      setTurns((t) => [...t, usage]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Request failed");
+      setMessages(messages); // drop the failed message so it can be resent
+      setInput(text);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const totalPrompt = turns.reduce((sum, t) => sum + t.promptTokens, 0);
+  const totalCompletion = turns.reduce((sum, t) => sum + t.completionTokens, 0);
+  const maxPrompt = Math.max(1, ...turns.map((t) => t.promptTokens));
+
+  return (
+    <main className="h-screen grid grid-cols-[1fr_320px] bg-zinc-950 text-zinc-100">
+      {/* Chat */}
+      <section className="flex flex-col min-h-0">
+        <header className="px-6 py-4 border-b border-zinc-800">
+          <h1 className="text-lg font-semibold">ContextLayer</h1>
+          <p className="text-xs text-zinc-400">Phase 1 · baseline: full history sent on every request</p>
+        </header>
+
+        <div className="flex-1 overflow-y-auto p-6 space-y-4">
+          {messages.map((m, i) => (
+            <div
+              key={i}
+              className={`max-w-[75%] whitespace-pre-wrap rounded-lg px-4 py-2 text-sm ${
+                m.role === "user" ? "ml-auto bg-blue-600" : "bg-zinc-800"
+              }`}
+            >
+              {m.content}
+            </div>
+          ))}
+          {loading && <p className="text-sm text-zinc-400">Thinking...</p>}
+          {error && <p className="text-sm text-red-400">{error}</p>}
         </div>
-      </main>
-      <footer className="row-start-3 flex gap-[24px] flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
+
+        <form onSubmit={send} className="flex gap-2 p-4 border-t border-zinc-800">
+          <input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="Ask something about your project..."
+            className="flex-1 rounded-lg bg-zinc-900 border border-zinc-700 px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
           />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
-    </div>
+          <button
+            disabled={loading || !input.trim()}
+            className="rounded-lg bg-blue-600 px-4 text-sm font-medium disabled:opacity-50"
+          >
+            Send
+          </button>
+        </form>
+      </section>
+
+      {/* Token usage panel */}
+      <aside className="border-l border-zinc-800 p-5 overflow-y-auto">
+        <h2 className="font-semibold mb-4">Token usage</h2>
+        <dl className="grid grid-cols-2 gap-3 mb-6 text-sm">
+          <div className="rounded-lg bg-zinc-900 p-3">
+            <dt className="text-xs text-zinc-400">Prompt (total)</dt>
+            <dd className="text-xl font-semibold">{totalPrompt.toLocaleString()}</dd>
+          </div>
+          <div className="rounded-lg bg-zinc-900 p-3">
+            <dt className="text-xs text-zinc-400">Reply (total)</dt>
+            <dd className="text-xl font-semibold">{totalCompletion.toLocaleString()}</dd>
+          </div>
+        </dl>
+
+        <h3 className="text-xs text-zinc-400 mb-2">Prompt tokens per turn</h3>
+        <ol className="space-y-2">
+          {turns.map((t, i) => (
+            <li key={i} className="text-xs">
+              <div className="flex justify-between mb-1">
+                <span>Turn {i + 1}</span>
+                <span>{t.promptTokens.toLocaleString()}</span>
+              </div>
+              <div className="h-2 rounded bg-zinc-800">
+                <div
+                  className="h-2 rounded bg-blue-500"
+                  style={{ width: `${(t.promptTokens / maxPrompt) * 100}%` }}
+                />
+              </div>
+            </li>
+          ))}
+        </ol>
+      </aside>
+    </main>
   );
 }

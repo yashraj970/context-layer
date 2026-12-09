@@ -1,36 +1,40 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ContextLayer
 
-## Getting Started
+Layered context management for AI agents. Instead of resending the whole
+conversation on every request, the agent builds each prompt from separate layers
+and retrieves only what is relevant:
 
-First, run the development server:
+| Layer | What it holds |
+|---|---|
+| Instructions & Rules | How the agent behaves (system prompt) |
+| Task Context | The most recent turns |
+| Session Summary | A running summary of older turns and past sessions |
+| Project Memory | Facts and decisions about the project, retrieved by similarity |
+| User Memory | Preferences, retrieved when relevant |
+
+## Roadmap
+
+- [x] **Phase 1, baseline:** chat via OpenRouter that sends the full history, with per-turn token tracking
+- [ ] **Phase 2:** sliding window + rolling session summary
+- [ ] **Phase 3:** project and user memory (embeddings + pgvector)
+- [ ] **Phase 4:** context inspector UI
+- [ ] **Phase 5:** benchmark, full history vs. layered context
+
+## Run it
 
 ```bash
+cp .env.example .env.local   # add your OpenRouter key and pick a model
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open http://localhost:3000. The right panel shows prompt tokens per turn.
+In the Phase 1 baseline they grow with every message, which is the problem the
+next phases solve.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Code map
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- `src/lib/llm.ts`: OpenRouter client (OpenAI SDK with a different `baseURL`); the model comes from `.env.local`
+- `src/lib/context.ts`: `buildContext()` decides what is sent to the LLM; each phase changes this
+- `src/app/api/chat/route.ts`: API route, returns the reply plus token usage
+- `src/app/page.tsx`: chat UI + token usage panel
