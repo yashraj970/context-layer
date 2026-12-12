@@ -6,6 +6,7 @@ import {
   ChatResponse,
   ContextMode,
   EMPTY_SUMMARY,
+  Memory,
   SummaryState,
   TokenUsage,
 } from "@/lib/types";
@@ -16,6 +17,7 @@ export default function Home() {
   const [mode, setMode] = useState<ContextMode>("layered");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [summary, setSummary] = useState<SummaryState>(EMPTY_SUMMARY);
+  const [recalled, setRecalled] = useState<Memory[]>([]); // memories used in the last turn
   // One entry per request, so we can see how prompt size changes turn by turn
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
@@ -42,9 +44,10 @@ export default function Home() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
 
-      const { reply, usage, summary: newSummary } = data as ChatResponse;
+      const { reply, usage, summary: newSummary, recalled } = data as ChatResponse;
       setMessages([...history, { role: "assistant", content: reply }]);
       setSummary(newSummary);
+      setRecalled(recalled);
       setTurns((t) => [...t, { ...usage, mode }]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Request failed");
@@ -55,18 +58,31 @@ export default function Home() {
     }
   }
 
-  // Start over, e.g. to replay the same conversation in the other mode
-  function reset() {
+  // End the session: save its remaining memories, then start over.
+  // Memories stay in the database, so the next chat can recall them.
+  async function newChat() {
+    if (mode === "layered" && messages.length > 0) {
+      setLoading(true);
+      await fetch("/api/session/end", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages, summary }),
+      }).catch(() => {});
+      setLoading(false);
+    }
     setMessages([]);
     setSummary(EMPTY_SUMMARY);
+    setRecalled([]);
     setTurns([]);
     setError("");
   }
 
   const totalPrompt = turns.reduce((sum, t) => sum + t.promptTokens, 0);
   const totalSummary = turns.reduce((sum, t) => sum + t.summaryTokens, 0);
+  const totalMemory = turns.reduce((sum, t) => sum + t.memoryTokens, 0);
   const totalCompletion = turns.reduce((sum, t) => sum + t.completionTokens, 0);
-  const maxTurn = Math.max(1, ...turns.map((t) => t.promptTokens + t.summaryTokens));
+  const turnTotal = (t: Turn) => t.promptTokens + t.summaryTokens + t.memoryTokens;
+  const maxTurn = Math.max(1, ...turns.map(turnTotal));
 
   return (
     <main className="h-screen grid grid-cols-[1fr_340px] bg-zinc-950 text-zinc-100">
@@ -78,7 +94,7 @@ export default function Home() {
             <p className="text-xs text-zinc-400">
               {mode === "full"
                 ? "Full history: the whole conversation is sent on every request"
-                : "Layered: session summary + recent messages only"}
+                : "Layered: recalled memories + session summary + recent messages"}
             </p>
           </div>
           <div className="flex rounded-lg bg-zinc-900 p-1 text-sm">
@@ -95,7 +111,7 @@ export default function Home() {
               </button>
             ))}
           </div>
-          <button onClick={reset} disabled={loading} className="text-sm text-zinc-400 hover:text-zinc-100">
+          <button onClick={newChat} disabled={loading} className="text-sm text-zinc-400 hover:text-zinc-100">
             New chat
           </button>
         </header>
@@ -134,10 +150,11 @@ export default function Home() {
       {/* Token usage panel */}
       <aside className="border-l border-zinc-800 p-5 overflow-y-auto">
         <h2 className="font-semibold mb-4">Token usage</h2>
-        <dl className="grid grid-cols-3 gap-2 mb-6 text-sm">
+        <dl className="grid grid-cols-2 gap-2 mb-6 text-sm">
           <Stat label="Prompt" value={totalPrompt} />
-          <Stat label="Summarizing" value={totalSummary} />
           <Stat label="Replies" value={totalCompletion} />
+          <Stat label="Summarizing" value={totalSummary} />
+          <Stat label="Memory extraction" value={totalMemory} />
         </dl>
 
         <div className="flex gap-3 text-xs text-zinc-400 mb-2">
@@ -145,7 +162,10 @@ export default function Home() {
             <i className="w-2 h-2 rounded-sm bg-blue-500" /> prompt
           </span>
           <span className="flex items-center gap-1">
-            <i className="w-2 h-2 rounded-sm bg-amber-500" /> summary update
+            <i className="w-2 h-2 rounded-sm bg-amber-500" /> summary
+          </span>
+          <span className="flex items-center gap-1">
+            <i className="w-2 h-2 rounded-sm bg-emerald-500" /> memory
           </span>
         </div>
         <ol className="space-y-2 mb-6">
@@ -155,15 +175,29 @@ export default function Home() {
                 <span>
                   Turn {i + 1} <span className="text-zinc-500">· {t.mode}</span>
                 </span>
-                <span>{(t.promptTokens + t.summaryTokens).toLocaleString()}</span>
+                <span>{turnTotal(t).toLocaleString()}</span>
               </div>
               <div className="flex h-2 rounded bg-zinc-800 overflow-hidden">
                 <div className="bg-blue-500" style={{ width: `${(t.promptTokens / maxTurn) * 100}%` }} />
                 <div className="bg-amber-500" style={{ width: `${(t.summaryTokens / maxTurn) * 100}%` }} />
+                <div className="bg-emerald-500" style={{ width: `${(t.memoryTokens / maxTurn) * 100}%` }} />
               </div>
             </li>
           ))}
         </ol>
+
+        <h3 className="text-xs text-zinc-400 mb-2">Recalled memories (last turn)</h3>
+        <ul className="space-y-1 mb-6 text-xs">
+          {recalled.length === 0 && <li className="text-zinc-500">None</li>}
+          {recalled.map((m, i) => (
+            <li key={i} className="rounded bg-zinc-900 px-2 py-1">
+              <span className="text-emerald-400">{m.kind}</span> · {m.content}{" "}
+              <span className="text-zinc-500">
+                ({m.similarity === undefined ? "always" : `${Math.round(m.similarity * 100)}% match`})
+              </span>
+            </li>
+          ))}
+        </ul>
 
         <h3 className="text-xs text-zinc-400 mb-2">
           Session summary · covers {summary.summarizedUpTo} of {messages.length} messages

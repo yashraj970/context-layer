@@ -1,4 +1,4 @@
-import { getLLM, MODEL } from "./llm";
+import { complete } from "./llm";
 import { ChatMessage, SummaryState } from "./types";
 
 // Layer 2 – Task Context: messages sent word for word.
@@ -18,37 +18,35 @@ Drop small talk and anything already resolved.
 Write short bullet points and stay under 250 words.`;
 
 /**
- * Folds older messages into the summary once too many have piled up.
- * Returns the (possibly unchanged) summary and how many tokens the update cost.
+ * Which messages should leave the recent window now: none until more than
+ * MAX_UNSUMMARIZED have piled up, then all but the newest KEEP_RECENT.
  */
+export function messagesToFold(summary: SummaryState, messages: ChatMessage[]): ChatMessage[] {
+  const unsummarized = messages.slice(summary.summarizedUpTo);
+  if (unsummarized.length <= MAX_UNSUMMARIZED) return [];
+  return unsummarized.slice(0, -KEEP_RECENT);
+}
+
+/** Merges the folded messages into the summary. Returns the new summary and the tokens it cost. */
 export async function updateSummary(
   summary: SummaryState,
-  messages: ChatMessage[]
+  toFold: ChatMessage[]
 ): Promise<{ summary: SummaryState; tokens: number }> {
-  const unsummarized = messages.slice(summary.summarizedUpTo);
-  if (unsummarized.length <= MAX_UNSUMMARIZED) {
-    return { summary, tokens: 0 };
-  }
-
-  const toFold = unsummarized.slice(0, -KEEP_RECENT);
   const transcript = toFold.map((m) => `${m.role}: ${m.content}`).join("\n\n");
 
-  const completion = await getLLM().chat.completions.create({
-    model: MODEL,
-    messages: [
-      { role: "system", content: SUMMARY_PROMPT },
-      {
-        role: "user",
-        content: `Existing summary:\n${summary.text || "(none yet)"}\n\nNew messages:\n${transcript}`,
-      },
-    ],
-  });
+  const result = await complete([
+    { role: "system", content: SUMMARY_PROMPT },
+    {
+      role: "user",
+      content: `Existing summary:\n${summary.text || "(none yet)"}\n\nNew messages:\n${transcript}`,
+    },
+  ]);
 
   return {
     summary: {
-      text: completion.choices[0]?.message?.content ?? summary.text,
+      text: result.text || summary.text,
       summarizedUpTo: summary.summarizedUpTo + toFold.length,
     },
-    tokens: completion.usage?.total_tokens ?? 0,
+    tokens: result.totalTokens,
   };
 }
